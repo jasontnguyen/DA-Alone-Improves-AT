@@ -1,3 +1,4 @@
+
 """Hyperparameter search for training augmentations under adversarial training.
 
 Tests the tuning-asymmetry hypothesis: IDBH beats AutoAugment because IDBH's
@@ -72,7 +73,9 @@ ap.add_argument('--n-startup', type=int, default=5,
                      'which would make a 15-trial search pure random search)')
 cli = ap.parse_args()
 
-out_dir = Path('results/hyperopt_smoke' if cli.smoke else 'results/hyperopt') / cli.method
+out_dir = Path('results/hyperopt_smoke' if cli.smoke else 'results/hyperopt') / (
+    f'{cli.method}_{cli.arch}{cli.depth}_e{cli.epochs}_seed{cli.seed}_startup{cli.n_startup}_v1'
+)
 out_dir.mkdir(parents=True, exist_ok=True)
 csv_path = out_dir / 'trials.csv'
 pkl_path = out_dir / 'trials.pkl'
@@ -103,7 +106,7 @@ def objective(params):
         '--aug-params', json.dumps(params),
         '--hyperopt-validation',
         '--metrics-out', str(metrics_path),
-        '-l', f'hyperopt_{cli.method}',  # keep search runs out of the main logbook
+        '-l', f'{out_dir.parent.name}_{out_dir.name}',  # separate checkpoint logbooks
         '--download',                    # no-op once CIFAR-10 is on disk
     ]
     if cli.smoke:
@@ -172,7 +175,9 @@ while n_finished() < cli.max_evals:
              trials=trials, rstate=rstate, show_progressbar=False, return_argmin=False)
     except AllTrialsFailed:
         pass  # hyperopt 0.3 ignores return_argmin here; failures are handled below
-    pkl_path.write_bytes(pickle.dumps(trials))
+    tmp_path = pkl_path.with_suffix('.tmp')
+    tmp_path.write_bytes(pickle.dumps(trials))
+    tmp_path.replace(pkl_path)
     if consecutive_fails >= 2:
         sys.exit(f'[{cli.method}] 2 trials in a row failed, stopping so a code/env bug '
                  f'does not burn the budget. Fix it, delete {pkl_path}, and re-run.')
@@ -181,7 +186,11 @@ good = [t['result'] for t in trials.trials if t['result'].get('status') == STATU
 if not good:
     sys.exit(f'[{cli.method}] every trial failed; check the logs in {out_dir}')
 best = min(good, key=lambda r: r['loss'])
-default = good[0] if good else None
+default = next(
+    (t['result'] for t in trials.trials
+     if t['tid'] == 0 and t['result'].get('status') == STATUS_OK),
+    None
+)
 print(f'\n[{cli.method}] best params: {best["params"]}  final val PGD {-best["loss"]:.2f}')
 if default:
     print(f'[{cli.method}] default params: {default["params"]}  final val PGD {-default["loss"]:.2f}')
