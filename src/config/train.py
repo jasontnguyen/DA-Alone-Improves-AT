@@ -34,7 +34,12 @@ parser.add_argument('--download', action='store_true',
                     help="download dataset if not exists")
 parser.add_argument('--idbh', choices=['cifar10-strong', 'cifar10-weak', 'svhn'], default='cifar10-weak',
                    help="the version of IDBH")
-
+parser.add_argument('--augmentation', choices=['idbh', 'autoaugment'], default='idbh',
+                    help='Training data augmentation method')
+parser.add_argument('--aa-prob-scale', type=float, default=1.0)
+parser.add_argument('--aa-mag-scale', type=float, default=1.0)
+parser.add_argument('--hyperopt-validation', action='store_true', default=False,
+                    help='Use a held-out CIFAR10 validation split')
 
 # Learning Arguments
 parser.add_argument('--lr', type=float, default=0.1,

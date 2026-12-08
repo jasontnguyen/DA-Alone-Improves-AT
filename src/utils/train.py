@@ -16,6 +16,9 @@ from src.utils.printer import sprint, dprint
 from src.utils.adversary import pgd, perturb
 from src.utils.swa import moving_average, bn_update
 
+from torchvision.datasets import CIFAR10
+import torchvision.transforms as T
+
 def train(args):
     start_epoch = 0
     best_acc1, best_pgd, best_fgsm = 0, 0, 0
@@ -23,6 +26,39 @@ def train(args):
     
     fargs = args.func_arguments(fetch_dataset, DATASETS, postfix='data')
     train_set = fetch_dataset(train=True, **fargs)
+    
+    if args.hyperopt_validation:
+        import torch
+        from torch.utils.data import Subset
+    
+        generator = torch.Generator().manual_seed(42)
+        indices = torch.randperm(len(train_set),generator=generator).tolist()
+    
+        train_indices = indices[:45000]
+        val_indices = indices[45000:]
+    
+        full_train_set = train_set
+    
+        train_set = Subset(
+            full_train_set,
+            train_indices
+        )
+        
+        val_dataset = CIFAR10(
+            root=fargs['root'],
+            train=True,
+            download=False,
+            transform=T.ToTensor()
+        )
+    
+        val_set = Subset(
+            val_dataset,
+            val_indices
+        )
+        print(
+            f"Hyperopt validation: {len(train_set)} training images, "
+            f"{len(val_set)} validation images"
+        )
     train_sampler = dd.DistributedSampler(train_set) if args.parallel else None
     train_loader = DataLoader(train_set,
                               batch_size=args.batch_size,
@@ -32,10 +68,17 @@ def train(args):
                               sampler=train_sampler,
                               drop_last=True)
 
-    val_set = fetch_dataset(train=False, split=args.world_size, **fargs)
-    if args.world_size > 1:
-        total_samples = sum([len(vs) for vs in val_set])
-        val_set = val_set[args.rank]
+    if not args.hyperopt_validation:
+        val_set = fetch_dataset(
+            train=False,
+            split=args.world_size,
+            **fargs
+        )
+    
+        if args.world_size > 1:
+            total_samples = sum([len(vs) for vs in val_set])
+            val_set = val_set[args.rank]
+
     val_loader = DataLoader(val_set,
                             batch_size=args.batch_size,
                             num_workers=args.num_workers,

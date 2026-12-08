@@ -8,6 +8,8 @@ from torch.utils.data import random_split, Subset
 
 from src.utils.printer import dprint
 
+from src.data.tunable_autoaugment import TunableAutoAugment
+
 class TinyImageNet(ImageFolder):
     PATH = 'tiny-imagenet-200'
     
@@ -22,7 +24,7 @@ DATASETS = {'TIN' : TinyImageNet,
 
 
 
-def fetch_dataset(dataset, root, train=True, idbh='cifar10-weak', split=False, download=False):
+def fetch_dataset(dataset, root, train=True, idbh='cifar10-weak', split=False, download=False, augmentation='idbh', aa_prob_scale=1.0, aa_mag_scale=1.0):
     assert dataset in DATASETS
     
     # hyper-parameter report
@@ -30,7 +32,14 @@ def fetch_dataset(dataset, root, train=True, idbh='cifar10-weak', split=False, d
     dprint(head, dataset=dataset)
 
     if train:
-        augment = IDBH(idbh)
+        if augmentation == 'idbh':   
+            augment = IDBH(idbh)
+        elif augmentation == 'autoaugment':
+            if dataset != 'CIFAR10':
+                raise ValueError('AutoAugment currently supports CIFAR10 only')
+            augment = T.Compose([TunableAutoAugment(prob_scale=aa_prob_scale, mag_scale=aa_mag_scale), T.ToTensor()])
+        else:
+            raise ValueError(f'Unknown augmentation: {augmentation}')
     else:
         augment = T.ToTensor()
 
