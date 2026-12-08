@@ -1,2 +1,0 @@
-trial,params,final_acc,final_pgd,best_pgd,seed,epochs
-1,"{""mag_scale"": 1.0, ""prob_scale"": 1.0}",14.0625,14.0625,14.0625,0,2

@@ -16,7 +16,8 @@ from src.data.idbh import CropShift, ColorShape
 # so the untuned baseline is measured under exactly the same proxy protocol.
 DEFAULTS = {
     'idbh':           {'crop_max': 11, 'erase_p': 0.5},        # IDBH cifar10-weak
-    'autoaugment':    {'prob_scale': 1.0, 'mag_scale': 1.0},   # AA CIFAR10 policy
+    'autoaugment':    {'geo_prob': 1.0, 'geo_mag': 1.0,        # AA CIFAR10 policy,
+                       'app_prob': 1.0, 'app_mag': 1.0},       # scaled per op category
     'trivialaugment': {'p': 1.0, 'mag_scale': 1.0},            # TrivialAugmentWide
     'cutout':         {'p': 1.0, 'size': 16},                  # DeVries & Taylor, 16x16
 }
@@ -34,18 +35,27 @@ def _scale_bins(num_bins, mag_scale):
     return idx.clamp(0, num_bins - 1)
 
 
+# Geometric ops move pixels; every other AA op only changes appearance
+# (Brightness, Color, Contrast, Sharpness, Solarize, Posterize, Invert,
+#  Equalize, AutoContrast). Invert/Equalize/AutoContrast have no magnitude,
+# so only the probability knob affects them.
+GEOMETRIC_OPS = {'Rotate', 'ShearX', 'ShearY', 'TranslateX', 'TranslateY'}
+
+
 class TunableAutoAugment(T.AutoAugment):
-    def __init__(self, prob_scale=1.0, mag_scale=1.0):
+    """AutoAugment CIFAR-10 policy with separate probability/magnitude scales
+    for geometric and appearance ops. All scales = 1.0 is the original policy."""
+
+    def __init__(self, geo_prob=1.0, geo_mag=1.0, app_prob=1.0, app_mag=1.0):
         super().__init__(policy=T.AutoAugmentPolicy.CIFAR10)
-        self.policies = [
-            [
-                (name,
-                 min(1.0, prob * prob_scale),
-                 None if mag is None else max(0, min(9, round(mag * mag_scale))))
-                for name, prob, mag in subpolicy
-            ]
-            for subpolicy in self.policies
-        ]
+
+        def scale(name, prob, mag):
+            ps, ms = (geo_prob, geo_mag) if name in GEOMETRIC_OPS else (app_prob, app_mag)
+            return (name,
+                    min(1.0, prob * ps),
+                    None if mag is None else max(0, min(9, round(mag * ms))))
+
+        self.policies = [[scale(*op) for op in subpolicy] for subpolicy in self.policies]
 
 
 class TunableTrivialAugment(T.TrivialAugmentWide):
@@ -84,7 +94,7 @@ def build_augmentation(method, params=None):
 
     if method == 'autoaugment':
         return T.Compose(base + [
-            TunableAutoAugment(p['prob_scale'], p['mag_scale']),
+            TunableAutoAugment(p['geo_prob'], p['geo_mag'], p['app_prob'], p['app_mag']),
             T.ToTensor(),
         ])
 

@@ -1,12 +1,15 @@
-"""Equal-budget hyperparameter search for training augmentations under AT.
+"""Hyperparameter search for training augmentations under adversarial training.
 
-Tests the tuning-asymmetry hypothesis: give every augmentation (IDBH included)
-the same TPE budget on a held-out split of the CIFAR-10 training set, never
-touching the test set.
+Tests the tuning-asymmetry hypothesis: IDBH beats AutoAugment because IDBH's
+settings were tuned for AT, not because of its pipeline design. IDBH is kept at
+the authors' published (already AT-tuned) settings; AutoAugment gets a TPE
+search over 4 hardness knobs on a held-out 45k/5k split of the CIFAR-10
+training set. The test set is never touched.
 
-Usage (one method per invocation; safe to kill and re-run, it resumes):
-    python hyperopt_search.py --method autoaugment --max-evals 15
-    python hyperopt_search.py --method idbh --max-evals 15
+Usage (safe to kill and re-run, it resumes):
+    python hyperopt_search.py --method autoaugment --max-evals 20 --epochs 30
+    python hyperopt_search.py --method idbh --max-evals 1 --epochs 30   # IDBH default, same yardstick
+    python hyperopt_search.py --method autoaugment --max-evals 2 --epochs 2 --smoke   # pipeline check
 
 Trial 1 of every search is the method's published default, so the untuned
 baseline is measured under the same proxy protocol as the tuned trials.
@@ -21,8 +24,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+from functools import partial
+
 import numpy as np
-from hyperopt import fmin, tpe, hp, STATUS_OK, STATUS_FAIL
+from hyperopt import fmin, tpe, hp, STATUS_OK, STATUS_FAIL, JOB_STATE_NEW
 from hyperopt.fmin import generate_trials_to_calculate
 from hyperopt.exceptions import AllTrialsFailed
 
@@ -34,9 +39,11 @@ SPACES = {
         'crop_max': hp.quniform('crop_max', 1, 16, 1),   # CropShift strength upper bound
         'erase_p': hp.uniform('erase_p', 0.0, 1.0),       # RandomErasing probability
     },
-    'autoaugment': {
-        'prob_scale': hp.uniform('prob_scale', 0.0, 1.5),
-        'mag_scale': hp.uniform('mag_scale', 0.0, 1.5),
+    'autoaugment': {  # 4 knobs: {geometric, appearance} x {probability, magnitude}
+        'geo_prob': hp.uniform('geo_prob', 0.0, 1.5),
+        'geo_mag': hp.uniform('geo_mag', 0.0, 1.5),
+        'app_prob': hp.uniform('app_prob', 0.0, 1.5),
+        'app_mag': hp.uniform('app_mag', 0.0, 1.5),
     },
     'trivialaugment': {
         'p': hp.uniform('p', 0.0, 1.0),
@@ -51,14 +58,18 @@ INT_PARAMS = {'crop_max', 'size'}
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--method', required=True, choices=list(SPACES))
-ap.add_argument('--max-evals', type=int, default=15,
-                help='total trials incl. the default-params trial (same for every method!)')
+ap.add_argument('--max-evals', type=int, default=20,
+                help='total trials incl. the default-params trial. '
+                     '--max-evals 1 runs only the published default (e.g. the IDBH reference)')
 ap.add_argument('--epochs', type=int, default=30)
 ap.add_argument('--seed', type=int, default=0, help='training seed (same for every trial)')
 ap.add_argument('--arch', default='paresnet')
 ap.add_argument('--depth', default='18')
 ap.add_argument('--smoke', action='store_true',
                 help='pipeline check on a tiny subset (256 imgs); writes to results/hyperopt_smoke/')
+ap.add_argument('--n-startup', type=int, default=5,
+                help='random trials before TPE starts modelling (hyperopt default is 20, '
+                     'which would make a 15-trial search pure random search)')
 cli = ap.parse_args()
 
 out_dir = Path('results/hyperopt_smoke' if cli.smoke else 'results/hyperopt') / cli.method
@@ -137,16 +148,27 @@ _v = tuple(int(x) for x in hyperopt.__version__.split('.')[:3] if x.isdigit())
 rstate = np.random.default_rng(cli.seed) if _v >= (0, 2, 7) else np.random.RandomState(cli.seed)
 
 def n_finished():
+    trials.refresh()  # without this the queued default trial is invisible and one extra trial runs
     return len([t for t in trials.trials if t['result'].get('status') in (STATUS_OK, STATUS_FAIL)])
 
 
 trial_counter = n_finished()  # trial ids are 1-based and continue across resumes
 consecutive_fails = 0
 
+tpe_algo = partial(tpe.suggest, n_startup_jobs=cli.n_startup)
+
+def propose_nothing(new_ids, domain, trials, seed):
+    return []  # makes fmin evaluate already-queued trials without suggesting new ones
+
 # One eval per fmin call so progress is pickled after every trial.
+# fmin runs (max_evals - len(trials)) new suggestions, and len(trials) counts the
+# queued default trial, so max_evals = len + 1 is needed to enter its loop at all.
+# While the default is still queued, propose_nothing stops fmin after evaluating it.
 while n_finished() < cli.max_evals:
+    queued = trials.count_by_state_unsynced(JOB_STATE_NEW) > 0
     try:
-        fmin(objective, SPACES[cli.method], algo=tpe.suggest, max_evals=n_finished() + 1,
+        fmin(objective, SPACES[cli.method], algo=propose_nothing if queued else tpe_algo,
+             max_evals=len(trials.trials) + 1,
              trials=trials, rstate=rstate, show_progressbar=False, return_argmin=False)
     except AllTrialsFailed:
         pass  # hyperopt 0.3 ignores return_argmin here; failures are handled below
