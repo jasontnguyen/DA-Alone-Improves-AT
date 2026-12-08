@@ -3,3 +3,4 @@ pynvml
 filelock
 openpyxl
 torchattacks
+hyperopt>=0.2.7

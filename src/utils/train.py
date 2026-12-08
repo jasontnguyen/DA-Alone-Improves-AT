@@ -36,6 +36,9 @@ def train(args):
     
         train_indices = indices[:45000]
         val_indices = indices[45000:]
+        if args.debug_subset:
+            train_indices = train_indices[:args.debug_subset]
+            val_indices = val_indices[:max(1, args.debug_subset // 4)]
     
         full_train_set = train_set
     
@@ -155,6 +158,12 @@ def train(args):
         best_pgd = max(pgd, best_pgd)
 
         print(" ** Acc@1: {:.2f} | FGSM: {:.2f} | PGD: {:.2f}".format(best_acc1, best_fgsm, best_pgd))
+
+        if args.metrics_out:
+            import json
+            with open(args.metrics_out, 'a') as mf:
+                mf.write(json.dumps({'epoch': epoch + 1, 'acc': float(acc1),
+                                     'fgsm': float(fgsm), 'pgd': float(pgd)}) + '\n')
         
         if args.logging:
             logger = args.logger

@@ -34,10 +34,15 @@ parser.add_argument('--download', action='store_true',
                     help="download dataset if not exists")
 parser.add_argument('--idbh', choices=['cifar10-strong', 'cifar10-weak', 'svhn'], default='cifar10-weak',
                    help="the version of IDBH")
-parser.add_argument('--augmentation', choices=['idbh', 'autoaugment'], default='idbh',
+parser.add_argument('--augmentation', choices=['idbh', 'autoaugment', 'trivialaugment', 'cutout'], default='idbh',
                     help='Training data augmentation method')
-parser.add_argument('--aa-prob-scale', type=float, default=1.0)
-parser.add_argument('--aa-mag-scale', type=float, default=1.0)
+parser.add_argument('--aug-params', default=None,
+                    help='JSON dict of augmentation knobs, e.g. \'{"prob_scale": 1.2, "mag_scale": 0.6}\'. '
+                         'Missing keys use the method default (see src/data/tunable.py)')
+parser.add_argument('--metrics-out', default=None,
+                    help='append per-epoch validation metrics as JSON lines to this file')
+parser.add_argument('--debug-subset', type=int, default=None,
+                    help='(smoke tests only) use N train / N//4 val images of the hyperopt split')
 parser.add_argument('--hyperopt-validation', action='store_true', default=False,
                     help='Use a held-out CIFAR10 validation split')
 

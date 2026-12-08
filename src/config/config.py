@@ -1,5 +1,5 @@
 import os, sys, signal
-from inspect import getargspec, signature
+from inspect import signature
 from pickle import dump
 import torch as tc
 from warnings import warn
